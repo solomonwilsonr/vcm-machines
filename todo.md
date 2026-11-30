@@ -7,7 +7,7 @@ Items marked **(you)** need a person, an account or hardware that an agent does 
 
 See [docs/hackathon.md](docs/hackathon.md) for the pitch and the 90-second demo script.
 
-- [ ] **(you)** Make the GitHub repository public
+- [x] Make the GitHub repository public
 - [ ] **(you)** `git pull origin claude/festive-faraday-q76lkf` on the machine with your Appwrite project
 - [ ] **(you)** `python3 -m venv .venv && . .venv/bin/activate && make install`
 - [ ] **(you)** `cp .env.example .env` and fill in the four `VCM_APPWRITE_*` values
@@ -17,7 +17,7 @@ See [docs/hackathon.md](docs/hackathon.md) for the pitch and the 90-second demo 
 - [ ] **(you)** Record the demo video (about 90 seconds, script in `docs/hackathon.md`) and upload it
 - [ ] **(you)** Sign in on the hackathon dashboard and add the repo URL and the video URL
 - [ ] **(you)** Submit before the deadline, and confirm the dashboard shows it as submitted
-- [ ] Optional: open a pull request for `claude/festive-faraday-q76lkf` if you want it on the default branch
+- [x] Incorporate `claude/festive-faraday-q76lkf` into the default branch (merge `0948d34`).
 
 ## 2. Verify what has not been run live
 
@@ -41,13 +41,12 @@ See [docs/hackathon.md](docs/hackathon.md) for the pitch and the 90-second demo 
 
 ## 4. Housekeeping
 
-- [ ] Update the stale test count in `CLAUDE.md` (it says 306; the suite currently reports 352 passed, 1 skipped)
+- [x] Verify the test count in `CLAUDE.md` with `make test` on Python 3.12.
 - [ ] Update the implemented-vs-planned table in `README.md` whenever scope changes
-- [ ] Add a competitor comparison to `docs/` (DCops, OpenCHAMI, Ralph, openDCIM, KiRI and others
-      turned up in a quick search; none were studied in depth)
+- [x] Add a [comparison of related tools](docs/related-tools.md).
 - [ ] Keep `make lint test` green before every commit
 - [ ] Decide whether to merge or close the older branches (`claude/sharp-cerf-o4bw7x` and the others on GitHub)
-- [ ] Decide what to do with open PR #2 and closed, unmerged PR #1
+- [x] Merge [PR #1](https://github.com/solomonwilsonr/vcm-machines/pull/1) and [PR #2](https://github.com/solomonwilsonr/vcm-machines/pull/2).
 
 ## 5. Not built yet (marked Planned in the README)
 
