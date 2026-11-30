@@ -1,3 +1,10 @@
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from vcm_parsers import Component, Design
 from vcm_validation import (
     check_bom_text,
@@ -63,3 +70,32 @@ def test_compare_detects_regression(repo):
 def test_kicad_cli_skips_gracefully(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda _n: None)
     assert run_kicad_checks({"a.kicad_pcb": b""})["status"] == "skipped"
+
+
+@pytest.mark.parametrize("kicad_requested", [False, True])
+def test_pcb_demo_only_runs_external_checks_when_requested(tmp_path, kicad_requested):
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("the board demo requires Bash")
+
+    cli = tmp_path / "kicad-cli"
+    cli.write_text("""#!/bin/sh
+if [ "$1" = version ]; then echo 'KiCad test'; exit 0; fi
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then
+    printf '%s\\n' '{"violations":[{"severity":"error"}]}' > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 2
+""")
+    cli.chmod(0o755)
+    env = {**os.environ, "PATH": os.pathsep.join((str(tmp_path), os.environ["PATH"])),
+           "VCM_DEMO_DIR": str(tmp_path / "demo"), "VCM_DEMO_KICAD": str(int(kicad_requested))}
+    script = Path(__file__).resolve().parent.parent / "examples/demo-pcb.sh"
+    run = subprocess.run([bash, str(script)], env=env, timeout=60, capture_output=True, text=True)
+
+    assert run.returncode == int(kicad_requested), run.stdout + run.stderr
+    assert ("kicad-cli: fail" in run.stdout) == kicad_requested
+    assert ("Demo complete." in run.stdout) != kicad_requested

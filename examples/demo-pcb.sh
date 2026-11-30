@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end VCM demo: commit two board revisions, then diff, impact, validate, release, trace.
-# Usage: examples/demo.sh   (set VCM_DEMO_DIR to choose the workspace; it is wiped on each run)
+# Usage: examples/demo-pcb.sh (set VCM_DEMO_DIR to choose the workspace, which is recreated)
+# Set VCM_DEMO_KICAD=1 to run DRC/ERC on the placement-only sample.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,10 +41,14 @@ step "4. What else could that change affect? (graph query and impact report)"
 vcm graph query --component U1 --rev v1.1
 vcm impact v1.0 v1.1
 
-step "5. Validation (built-in checks; kicad-cli is used only if installed)"
+step "5. Validation"
 vcm bom validate --rev v1.1
 vcm validate --rev v1.0
-vcm validate --rev v1.1 --kicad --compare v1.0
+validation_args=(--rev v1.1 --compare v1.0)
+if [[ "${VCM_DEMO_KICAD:-0}" == 1 ]]; then
+  validation_args+=(--kicad)
+fi
+vcm validate "${validation_args[@]}"
 
 step "6. Release manifests and reproducibility check"
 vcm release create R1.0 --rev v1.0

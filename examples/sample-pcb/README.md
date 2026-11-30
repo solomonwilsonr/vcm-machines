@@ -17,3 +17,7 @@ Notes on the files:
   `firmware/` is a stub, `tests/` holds test procedure notes.
 - Component data used by the impact engine is in `services/ai-engine/vcm_ai/data/components.json`;
   it is a small illustrative subset and not a substitute for datasheets.
+
+Run `bash examples/demo-pcb.sh` from the repository root to exercise the full VCM workflow with
+built-in validation. Set `VCM_DEMO_KICAD=1` to run KiCad DRC and ERC as well. The sample board has
+no routing, so external validation can fail and report unconnected items.
