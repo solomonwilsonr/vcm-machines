@@ -77,6 +77,45 @@ def test_parse_nvidia_smi_csv_and_xml():
     assert xml_obs["telemetry"]["gpu_power_w"] == {"0": [312.4]}
 
 
+def test_csv_samples_without_indices_group_by_pci_bus_id():
+    csv = ("name, pci.bus_id, power.draw [W]\n"
+           "A100, 00000000:AF:00.0, 150 W\n"
+           "H100, 00000000:18:00.0, 160 W\n"
+           "A100, 00000000:af:00.0, 170 W\n")
+
+    obs = parse_nvidia_smi(csv)
+
+    assert [gpu["model"] for gpu in obs["components"]] == ["A100", "H100"]
+    assert obs["telemetry"]["gpu_power_w"] == {"0": [150.0, 170.0], "1": [160.0]}
+
+
+def test_csv_missing_index_reuses_known_index_and_keeps_other_gpus_distinct():
+    csv = ("index, name, pci.bus_id, power.draw [W]\n"
+           "[N/A], A100, 00000000:17:00.0, 150 W\n"
+           ", H100, 00000000:18:00.0, 160 W\n"
+           "0, A100, 00000000:17:00.0, 170 W\n"
+           "1, H200, 00000000:19:00.0, 180 W\n"
+           "[N/A], H100, 00000000:18:00.0, 190 W\n")
+
+    obs = parse_nvidia_smi(csv)
+
+    assert [(gpu["model"], gpu["props"]["index"]) for gpu in obs["components"]] == [
+        ("A100", "0"), ("H100", "2"), ("H200", "1"),
+    ]
+    assert obs["telemetry"]["gpu_power_w"] == {"0": [150.0, 170.0], "1": [180.0],
+                                                "2": [160.0, 190.0]}
+
+
+def test_csv_missing_identities_remain_distinct():
+    csv = ("index, name, pci.bus_id\n"
+           "[N/A], A100, [N/A]\n"
+           "[N/A], A100, [N/A]\n")
+
+    obs = parse_nvidia_smi(csv)
+
+    assert [gpu["slot"] for gpu in obs["components"]] == ["GPU0", "GPU1"]
+
+
 def test_merge_later_source_replaces_covered_types():
     obs = _observed()
     gpus = [c for c in obs["components"] if c["type"] == "gpu"]

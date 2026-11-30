@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -259,6 +260,40 @@ def _nvsmi_report(rep: dict, fmt: str) -> dict:
     return rep
 
 
+def _reported_csv_text(record: dict[str, str], key: str) -> str:
+    value = record.get(key, "")
+    return "" if unreported(value) else value
+
+
+def _csv_device_ids(records: list[dict[str, str]]) -> list[tuple[str, str]]:
+    """Return an index and bus address for each sample, in capture order."""
+    reported = [(_reported_csv_text(r, "index"), _reported_csv_text(r, "pci.bus_id"))
+                for r in records]
+    reserved = {index for index, _ in reported if index}
+    available = (str(i) for i in itertools.count() if str(i) not in reserved)
+    indices_by_bus: dict[str, set[str]] = {}
+    for index, address in reported:
+        if index and address:
+            indices_by_bus.setdefault(address.lower(), set()).add(index)
+
+    devices = []
+    inferred: dict[str, str] = {}
+    for index, address in reported:
+        if not index:
+            bus = address.lower()
+            known = indices_by_bus.get(bus, set())
+            if len(known) == 1:
+                index = next(iter(known))
+            elif bus and not known:
+                if bus not in inferred:
+                    inferred[bus] = next(available)
+                index = inferred[bus]
+            else:
+                index = next(available)
+        devices.append((index, address))
+    return devices
+
+
 def parse_nvidia_smi_csv(text: str, report: dict | None = None) -> dict:
     """``nvidia-smi --query-gpu=index,name,serial,pci.bus_id,driver_version,power.draw,...
     --format=csv`` output (with header). ``covers`` is ``gpu`` only if a GPU was listed."""
@@ -278,20 +313,21 @@ def parse_nvidia_smi_csv(text: str, report: dict | None = None) -> dict:
     rep["null_columns"] = [k for k in keys if k in NVSMI_COLUMNS and data
                            and all(unreported(r.get(k)) for r in data)]
     gpu_power: dict[str, list[float]] = {}
-    for rec in data:
-        idx = rec.get("index", str(len(obs["components"])))
+    seen_indices: set[str] = set()
+    for rec, (idx, address) in zip(data, _csv_device_ids(data), strict=True):
         if rec.get("driver_version"):
             obs["firmware"]["gpu_driver"] = rec["driver_version"]
         draw = _num(rec.get("power.draw"))
         if draw is not None:
             gpu_power.setdefault(idx, []).append(draw)
         # the same GPU may appear on several sampled rows; keep one component per index
-        if any(c["props"].get("index") == idx for c in obs["components"]):
+        if idx in seen_indices:
             continue
+        seen_indices.add(idx)
         obs["components"].append({
             "type": "gpu", "model": rec.get("name", ""), "mpn": "",
             "serial": "" if unreported(rec.get("serial")) else rec.get("serial", ""),
-            "slot": rec.get("pci.bus_id", f"GPU{idx}"),
+            "slot": address or f"GPU{idx}",
             "props": {k: v for k, v in {
                 "index": idx, "power_limit_w": _num(rec.get("power.limit")),
                 "pcie_gen_max": _num(rec.get("pcie.link.gen.max")),
