@@ -6,16 +6,14 @@ wrong against that machine.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from vcm_diff.semantic import diff_designs, render_text
 from vcm_parsers.inventory import parse_nvidia_smi
 from vcm_parsers.model import Design
 from vcm_parsers.sanitize import Scrubber
 
-# exactly what the Spark printed, header and all
-GB10_CSV = (
-    "index, name, serial, pci.bus_id, driver_version, power.draw [W], power.limit [W], "
-    "pcie.link.gen.max, pcie.link.width.max\n"
-    "0, NVIDIA GB10, [N/A], 0000000F:01:00.0, 580.178.04, 11.36 W, [N/A], 1, 16\n")
+GB10_CSV = (Path(__file__).parent / "captures/nvidia-dgx-spark/nvidia-smi.csv").read_text()
 
 
 def test_placeholder_is_not_learned_as_an_identity():
