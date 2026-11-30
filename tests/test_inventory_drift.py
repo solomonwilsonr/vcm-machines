@@ -15,6 +15,7 @@ from vcm_parsers import (
     parse_redfish,
     to_node_manifest,
 )
+from vcm_parsers.model import Component, Design
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE = ROOT / "examples" / "gpu-node"
@@ -121,6 +122,32 @@ def test_drift_detects_wrong_part_fitted():
     res = compare_drift(design, meta, _observed())
     mism = [f for f in res["findings"] if f["kind"] == "model_mismatch"]
     assert len(mism) == 8 and "A100" in mism[0]["title"]
+
+
+@pytest.mark.parametrize("observed_slots, expected_refs", [
+    (("pcie-slot-1", "pcie-slot-2"), ["GPU0", "GPU1"]),
+    (("00000000:17:00.0", "00000000:18:00.0"), []),
+    (("pcie-slot-1", "pcie-slot-1"), []),
+])
+def test_drift_compares_models_in_unambiguous_shared_slots(observed_slots, expected_refs):
+    design = Design(components={
+        "GPU0": Component("GPU0", value="NVIDIA A100", lib_id="gpu",
+                          props={"slot": "PCIE_SLOT1"}),
+        "GPU1": Component("GPU1", value="NVIDIA H100", lib_id="gpu",
+                          props={"slot": "PCIE_SLOT2"}),
+    })
+    observed = {"covers": ["gpu"], "components": [
+        {"type": "gpu", "model": "NVIDIA H100", "slot": observed_slots[0]},
+        {"type": "gpu", "model": "NVIDIA A100", "slot": observed_slots[1]},
+    ]}
+
+    report = compare_drift(design, {}, observed)
+
+    assert report["status"] == ("drifted" if expected_refs else "in_sync")
+    assert [f["refs"] for f in report["findings"]] == [[ref] for ref in expected_refs]
+    for finding, slot in zip(report["findings"], observed_slots, strict=False):
+        assert finding["kind"] == "model_mismatch"
+        assert finding["observed"]["slot"] == slot
 
 
 def test_in_sync_when_machine_matches():
