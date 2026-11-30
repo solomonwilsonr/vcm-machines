@@ -392,15 +392,28 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def _capture_text(filename: str) -> str:
+    try:
+        return Path(filename).read_text()
+    except (OSError, UnicodeError) as exc:
+        raise VcmError(f"could not read capture {filename}: {exc}") from exc
+
+
 def _observation(args) -> dict:
     """One merged observation from --observed / --redfish / --nvidia-smi files."""
     parts = []
-    for f in args.observed or []:
-        parts.append(json.loads(Path(f).read_text()))
-    for f in args.redfish or []:
-        parts.append(parse_redfish(Path(f).read_text()))
-    for f in args.nvidia_smi or []:
-        parts.append(parse_nvidia_smi(Path(f).read_text()))
+    inputs = ((args.observed, json.loads), (args.redfish, parse_redfish),
+              (args.nvidia_smi, parse_nvidia_smi))
+    for filenames, parse in inputs:
+        for filename in filenames or []:
+            text = _capture_text(filename)
+            try:
+                part = parse(text)
+            except ValueError as exc:
+                raise VcmError(f"could not parse capture {filename}: {exc}") from exc
+            if not isinstance(part, dict):
+                raise VcmError(f"could not parse capture {filename}: expected a JSON object")
+            parts.append(part)
     if not parts:
         raise VcmError("give at least one of --observed, --redfish, --nvidia-smi")
     obs = merge_observations(parts)
@@ -409,7 +422,7 @@ def _observation(args) -> dict:
 
 
 def _read_all(paths: list[str] | None) -> str | None:
-    return Path(paths[0]).read_text() if paths else None
+    return _capture_text(paths[0]) if paths else None
 
 
 def cmd_inventory_doctor(args) -> int:
@@ -424,7 +437,7 @@ def cmd_inventory_sanitize(args) -> int:
     for src, name in ((args.redfish, "redfish.json"), (args.nvidia_smi, None),
                       (args.netbox, "netbox.json")):
         if src:
-            text = Path(src).read_text()
+            text = _capture_text(src)
             files[name or ("nvidia-smi.xml" if text.lstrip().startswith("<")
                            else "nvidia-smi.csv")] = text
     if not files:

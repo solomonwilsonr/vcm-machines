@@ -398,7 +398,10 @@ def parse_nvidia_smi_xml(text: str, report: dict | None = None) -> dict:
     """``nvidia-smi -q -x`` output."""
     obs = empty("nvidia-smi")
     rep = _nvsmi_report(report if report is not None else {}, "xml")
-    root = ET.fromstring(text)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"invalid nvidia-smi XML ({exc})") from exc
     if _xt(root, "driver_version"):
         obs["firmware"]["gpu_driver"] = _xt(root, "driver_version")
     if _xt(root, "cuda_version"):
