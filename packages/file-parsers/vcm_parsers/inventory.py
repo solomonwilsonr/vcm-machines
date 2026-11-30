@@ -25,6 +25,8 @@ import json
 import re
 import xml.etree.ElementTree as ET
 
+from .redfish import NEXT_LINK, collection_page_uri, resource_uri
+
 SCHEMA = "vcm-observed/1"
 
 #: component types each source can observe; drift checks are limited to these
@@ -72,23 +74,69 @@ def _component(kind: str, body: dict, **props) -> dict:
 #: silently
 RECOGNISED_KINDS = ("ComputerSystem", "Manager", "Processor", "Memory", "PowerSupply", "Power",
                     "EnvironmentMetrics", "NetworkAdapter", "Drive", "SoftwareInventory")
+COLLECTION_TYPES = {"ProcessorCollection": "cpu", "MemoryCollection": "dimm",
+                    "NetworkAdapterCollection": "nic", "PowerSupplyCollection": "psu"}
 
 
-def _norm(uri) -> str:
-    return str(uri).rstrip("/")
-
-
-def _links_fetched(body: dict, key: str, resources: dict) -> bool:
-    """True if every member the resource lists was captured intact (an empty list counts)."""
+def _captured_links(body: dict, key: str, resources: dict) -> set[str] | None:
+    """Return the resource's member links if every listed member was captured."""
     members = body.get(key)
     if not isinstance(members, list):
-        return False
-    for m in members:
-        uri = _norm(m.get("@odata.id", "")) if isinstance(m, dict) else ""
+        return None
+    links = set()
+    for member in members:
+        link = member.get("@odata.id") if isinstance(member, dict) else None
+        if not isinstance(link, str) or not link:
+            return None
+        uri = resource_uri(link)
         got = resources.get(uri)
         if not isinstance(got, dict) or "_error" in got:
+            return None
+        links.add(uri)
+    return links
+
+
+def _collection_complete(root: str, pages: dict[str, str], next_pages: dict[str, str | None],
+                         resources: dict,
+                         visited: set[str]) -> bool:
+    kind = pages[root]
+    page = root
+    chain: set[str] = set()
+    members: set[str] = set()
+    while page is not None and pages.get(page) == kind and page not in chain:
+        chain.add(page)
+        visited.add(page)
+        links = _captured_links(resources[page], "Members", resources)
+        if links is None:
             return False
-    return True
+        members.update(links)
+        if page not in next_pages:
+            return resources[root].get("Members@odata.count", len(members)) == len(members)
+        page = next_pages[page]
+    return False
+
+
+def _collection_coverage(resources: dict, source: str) -> tuple[set[str], set[str]]:
+    pages = {uri: kind for uri, body in resources.items()
+             if isinstance(body, dict) and "_error" not in body
+             and (kind := _odata_kind(body)) in COLLECTION_TYPES}
+    next_pages = {uri: collection_page_uri(uri, resources[uri][NEXT_LINK], source)
+                  for uri in pages if NEXT_LINK in resources[uri]}
+    continuation_pages = {page for uri, page in next_pages.items() if pages.get(page) == pages[uri]}
+    complete: set[str] = set()
+    incomplete: set[str] = set()
+    visited: set[str] = set()
+
+    for root in pages.keys() - continuation_pages:
+        component_type = COLLECTION_TYPES[pages[root]]
+        if _collection_complete(root, pages, next_pages, resources, visited):
+            complete.add(component_type)
+        else:
+            incomplete.add(component_type)
+
+    # A cycle with no starting page is also incomplete.
+    incomplete.update(COLLECTION_TYPES[pages[uri]] for uri in pages.keys() - visited)
+    return complete, incomplete
 
 
 def parse_redfish(capture: dict | str, report: dict | None = None) -> dict:
@@ -110,20 +158,22 @@ def _parse_redfish(capture: dict | str, report: dict | None = None) -> dict:
     """Parse a Redfish capture: ``{"resources": {uri: body}}`` or a bare ``{uri: body}`` map.
 
     ``covers`` lists only the component types this capture can actually vouch for: ones it
-    contains, or whose whole collection it captured (even if empty). A BMC that does not expose
-    memory must not make every declared DIMM look missing. Pass a dict as ``report`` to also get
+    contains, or whose whole collection it captured (even if empty). An incomplete collection
+    withholds coverage for its type, so capture gaps do not turn into missing hardware. Pass a
+    dict as ``report`` to also get
     what was read, what was ignored and what could not be fetched (see ``vcm_parsers.diagnose``).
     """
     data = json.loads(capture) if isinstance(capture, str) else capture
     raw = data.get("resources", data) if isinstance(data, dict) else {}
-    resources = {_norm(k): v for k, v in raw.items()}
+    resources = {resource_uri(str(k)): v for k, v in raw.items()}
     obs = empty("redfish")
     power_samples: list[float] = []
     rep = report if report is not None else {}
     rep.update(source="redfish", resources=len(resources), recognised={}, ignored={},
                fetch_errors=[], absent_skipped=0, systems=0, non_object=0,
                collections_complete=[], not_covered={})
-    complete: set[str] = set()   # types proven covered by a fully captured collection
+    source = data.get("source") if isinstance(data, dict) else None
+    complete, incomplete = _collection_coverage(resources, source if isinstance(source, str) else "")
 
     for uri, body in sorted(resources.items()):
         if not isinstance(body, dict):
@@ -147,15 +197,7 @@ def _parse_redfish(capture: dict | str, report: dict | None = None) -> dict:
                 obs["firmware"]["bios"] = _clean(body["BiosVersion"])
         elif kind == "Manager" and body.get("FirmwareVersion"):
             obs["firmware"].setdefault("bmc", _clean(body["FirmwareVersion"]))
-        elif kind == "ProcessorCollection" and _links_fetched(body, "Members", resources):
-            complete.add("cpu")
-        elif kind == "MemoryCollection" and _links_fetched(body, "Members", resources):
-            complete.add("dimm")
-        elif kind == "NetworkAdapterCollection" and _links_fetched(body, "Members", resources):
-            complete.add("nic")
-        elif kind == "PowerSupplyCollection" and _links_fetched(body, "Members", resources):
-            complete.add("psu")
-        elif kind == "Storage" and _links_fetched(body, "Drives", resources):
+        elif kind == "Storage" and _captured_links(body, "Drives", resources) is not None:
             complete.update(("nvme", "disk"))
         elif kind == "Processor":
             if _absent(body):
@@ -215,7 +257,8 @@ def _parse_redfish(capture: dict | str, report: dict | None = None) -> dict:
     if power_samples:
         obs["telemetry"]["node_power_w"] = power_samples
     seen = {c["type"] for c in obs["components"]}
-    covers = seen | complete
+    uncovered = incomplete | ({"gpu"} if "cpu" in incomplete and "gpu" in seen else set())
+    covers = (seen | complete) - uncovered
     if covers & {"nvme", "disk"}:
         covers |= {"nvme", "disk"}   # drives are enumerated together: seeing any means all
     obs["covers"] = sorted(covers)
@@ -227,7 +270,9 @@ def _parse_redfish(capture: dict | str, report: dict | None = None) -> dict:
            "nvme": "no NVMe Drive and no Storage resource with every drive captured",
            "disk": "no Drive and no Storage resource with every drive captured"}
     rep["not_covered"] = {t: w for t, w in why.items() if t not in covers}
-    rep["collections_complete"] = sorted(complete)
+    rep["not_covered"].update({t: "a Redfish collection was incomplete" for t in uncovered})
+    rep["collections_complete"] = sorted(complete - incomplete)
+    rep["collections_incomplete"] = sorted(uncovered)
     rep["components"] = {t: sum(c["type"] == t for c in obs["components"]) for t in sorted(seen)}
     return obs
 
@@ -367,13 +412,14 @@ def parse_nvidia_smi(text: str, report: dict | None = None) -> dict:
 def merge(observations: list[dict]) -> dict:
     """Combine observations of one node. A later source replaces earlier components of every type
     it covers (nvidia-smi names GPUs more precisely than most BMCs), and adds its firmware and
-    telemetry."""
+    telemetry. A partial collection cannot override a covered type."""
     out = empty("merged")
     out["sources"] = []
     for obs in observations:
         covers = set(obs.get("covers", []))
+        covered_earlier = set(out["covers"]) - covers
         out["components"] = [c for c in out["components"] if c["type"] not in covers]
-        out["components"] += obs.get("components", [])
+        out["components"] += [c for c in obs.get("components", []) if c["type"] not in covered_earlier]
         out["firmware"].update(obs.get("firmware", {}))
         for k, v in (obs.get("telemetry") or {}).items():
             out["telemetry"][k] = v

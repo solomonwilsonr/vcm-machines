@@ -32,6 +32,9 @@ pytest tests/test_captures.py
 
 Name folders by hardware (`supermicro-sys-420gp`, `dell-xe9680`), not by site.
 
+The Redfish fetcher follows collection pages. If `inventory doctor` reports an incomplete
+collection, recapture it before relying on drift checks for that component type.
+
 ## What the tests enforce
 
 * **Sealed.** `expect.json` holds the sha256 of every capture file as `sanitize` wrote it. A raw

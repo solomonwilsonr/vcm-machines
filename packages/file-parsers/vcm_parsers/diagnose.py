@@ -61,6 +61,10 @@ def doctor(redfish: str | dict | None = None, nvidia_smi: str | None = None) -> 
                 ex = "; ".join(f"{e['uri']} ({e['error'][:60]})" for e in rep["fetch_errors"][:3])
                 problems.append(f"{len(rep['fetch_errors'])} Redfish resource(s) could not be "
                                 f"fetched, so the capture is incomplete: {ex}")
+            if rep["collections_incomplete"]:
+                types = ", ".join(rep["collections_incomplete"])
+                problems.append(f"Redfish collections are incomplete for {types}. Capture all "
+                                "collection pages and their members before checking drift.")
             if rep["systems"] > 1:
                 warnings.append(f"the capture holds {rep['systems']} computer systems; their "
                                 "components are merged, so drift against a single node "
