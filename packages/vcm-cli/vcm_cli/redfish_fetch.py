@@ -1,7 +1,7 @@
 """Live Redfish capture. The only part of VCM that talks to a machine, and only when asked.
 
-Walks the service from ``/redfish/v1`` along ``@odata.id`` links and saves every resource it reads
-into a capture file. Parsing that file is then the same offline step as for any saved capture.
+Walks the service from ``/redfish/v1`` along ``@odata.id`` and collection continuation links,
+saving every resource it reads into a capture file for offline parsing.
 TLS certificates are verified by default; BMCs commonly use self-signed certificates, so pass a CA
 file rather than disabling verification wherever possible.
 """
@@ -12,6 +12,8 @@ import json
 import ssl
 import urllib.request
 from collections import deque
+
+from vcm_parsers.redfish import NEXT_LINK, collection_page_uri, resource_uri
 
 #: collections worth following; everything else under the service root is skipped
 FOLLOW = ("Systems", "Chassis", "Managers", "Processors", "Memory", "Power", "PowerSubsystem",
@@ -42,8 +44,11 @@ def fetch(base_url: str, user: str, password: str, ca_file: str | None = None,
     seen: dict[str, dict] = {}
     queue = deque(["/redfish/v1"])
     while queue and len(seen) < limit:
-        uri = queue.popleft().split("#", 1)[0].rstrip("/")
-        if uri in seen or not uri.startswith("/redfish/v1"):
+        link = queue.popleft()
+        if not link.startswith("/redfish/v1"):
+            continue
+        uri = resource_uri(link)
+        if uri in seen:
             continue
         req = urllib.request.Request(base + uri, headers={"Authorization": auth,
                                                           "Accept": "application/json"})
@@ -57,4 +62,8 @@ def fetch(base_url: str, user: str, password: str, ca_file: str | None = None,
         found: list[str] = []
         _links(body, found)
         queue.extend(found)
+        if isinstance(body, dict):
+            page = collection_page_uri(uri, body.get(NEXT_LINK), base)
+            if page:
+                queue.append(page)
     return {"schema": "vcm-redfish-capture/1", "source": base, "resources": seen}
