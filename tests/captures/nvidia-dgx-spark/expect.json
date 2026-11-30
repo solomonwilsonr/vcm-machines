@@ -1,0 +1,20 @@
+{
+ "schema": "vcm-capture-expect/1",
+ "components": {
+  "gpu": 1
+ },
+ "covers": [
+  "gpu"
+ ],
+ "firmware": [
+  "gpu_driver"
+ ],
+ "allow_problems": [],
+ "notes": "NVIDIA DGX Spark with one GB10. Captured 2026-11-01 as nvidia-smi CSV. The original output was published in test_real_hardware_gaps.py.",
+ "sanitized": {
+  "sha256": {
+   "nvidia-smi.csv": "601788e7cb349a036732ee54220ce51122d275ba8002d32ee1632c49ede07196"
+  },
+  "summary": {}
+ }
+}

@@ -1,0 +1,2 @@
+index, name, serial, pci.bus_id, driver_version, power.draw [W], power.limit [W], pcie.link.gen.max, pcie.link.width.max
+0, NVIDIA GB10, [N/A], 0000000F:01:00.0, 580.178.04, 11.36 W, [N/A], 1, 16
