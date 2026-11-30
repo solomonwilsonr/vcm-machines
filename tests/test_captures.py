@@ -95,3 +95,31 @@ def test_cli_doctor_check_and_exit_codes(scrubbed, tmp_path, capsys):
     assert main(["inventory", "doctor", "--redfish", str(bad)]) == 1
     assert main(["inventory", "check", str(scrubbed)]) == 0
     assert main(["inventory", "check", str(tmp_path)]) == 1
+
+
+def test_doctor_reports_malformed_nvidia_smi_xml(tmp_path, capsys):
+    broken = tmp_path / "nvidia-smi.xml"
+    broken.write_text("<nvidia_smi_log><gpu>")
+
+    assert main(["inventory", "doctor", "--nvidia-smi", str(broken), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert not report["ok"]
+    assert "invalid nvidia-smi XML" in report["problems"][0]
+
+
+@pytest.mark.parametrize("flag, content, error", [
+    ("--nvidia-smi", "<nvidia_smi_log><gpu>", "invalid nvidia-smi XML"),
+    ("--redfish", "{", "Expecting property name"),
+    ("--observed", "[]", "expected a JSON object"),
+    ("--observed", None, "No such file"),
+])
+def test_inventory_import_reports_invalid_capture_files(tmp_path, capsys, flag, content, error):
+    broken = tmp_path / "broken-capture"
+    if content is not None:
+        broken.write_text(content)
+    out = tmp_path / "observation.json"
+
+    assert main(["inventory", "import", flag, str(broken), "--out", str(out)]) == 1
+    stderr = capsys.readouterr().err
+    assert str(broken) in stderr and error in stderr
+    assert not out.exists()
